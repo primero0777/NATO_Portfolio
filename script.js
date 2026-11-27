@@ -22,39 +22,62 @@
     var menu = document.getElementById('menu'), lens = menu && menu.querySelector('.menu-lens');
     if (!lens) return;
     var desk = window.matchMedia('(min-width:981px)');
-    // la réfraction SVG ne marche que dans Chrome / Edge
-    var b = navigator.userAgentData && navigator.userAgentData.brands;
-    if (b && b.some(function(x){ return /Chromium/.test(x.brand); })) document.documentElement.classList.add('lg-refract');
+    var root = document.documentElement;
+    // Réfraction (lentille sur les bords) : Chrome / Edge uniquement, ailleurs simple flou
+    var refract = /Chrome\/\d+/.test(navigator.userAgent) && !window.matchMedia('(prefers-reduced-transparency: reduce)').matches;
+    var fe = document.getElementById('lg-map');
+    function buildMap(){
+      if (!refract || !fe || !desk.matches) return;
+      var w = Math.round(menu.offsetWidth), h = Math.round(menu.offsetHeight);
+      if (!w || !h) return;
+      var cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+      var ctx = cv.getContext('2d'), img = ctx.createImageData(w, h), d = img.data;
+      var r = h / 2, band = Math.min(16, r);
+      for (var y = 0; y < h; y++) for (var x = 0; x < w; x++){
+        // distance au bord d'une pilule et direction vers l'intérieur
+        var cx = Math.min(Math.max(x + .5, r), w - r), cy = h / 2;
+        var dx = (x + .5) - cx, dy = (y + .5) - cy, len = Math.sqrt(dx*dx + dy*dy) || 1;
+        var dist = r - len, k = dist < band ? Math.pow(1 - Math.max(dist, 0) / band, 2) : 0;
+        var p = (y * w + x) * 4;
+        d[p] = 128 - (dx / len) * k * 127; d[p+1] = 128 - (dy / len) * k * 127; d[p+2] = 128; d[p+3] = 255;
+      }
+      ctx.putImageData(img, 0, 0);
+      fe.setAttribute('width', w); fe.setAttribute('height', h);
+      fe.setAttribute('href', cv.toDataURL());
+      root.classList.add('lg-refract');
+    }
     var links = Array.prototype.slice.call(menu.querySelectorAll('a'));
-    var current = null, hovered = null;
-    function place(a){
+    function hover(a){
       if (!a || !desk.matches){ lens.classList.remove('on'); return; }
       lens.style.width = a.offsetWidth + 'px';
       lens.style.transform = 'translateX(' + a.offsetLeft + 'px)';
       lens.classList.add('on');
     }
     links.forEach(function(a){
-      a.addEventListener('mouseenter', function(){ hovered = a; place(a); });
-      a.addEventListener('focus', function(){ hovered = a; place(a); });
-      a.addEventListener('blur', function(){ hovered = null; place(current); });
+      a.addEventListener('mouseenter', function(){ hover(a); });
+      a.addEventListener('focus', function(){ hover(a); menu.classList.remove('hide'); });
+      a.addEventListener('blur', function(){ hover(null); });
     });
-    menu.addEventListener('mouseleave', function(){ hovered = null; place(current); });
+    menu.addEventListener('mouseleave', function(){ hover(null); });
     var sections = links.map(function(a){ return document.querySelector(a.getAttribute('href')); });
-    var light = Array.prototype.slice.call(document.querySelectorAll('.paper, .contact'));
-    var ticking = false;
+    var light = Array.prototype.slice.call(document.querySelectorAll('.paper, .contact, .band'));
+    var lastY = window.scrollY, ticking = false;
     function update(){
       ticking = false;
       if (!desk.matches) return;
-      var r = menu.getBoundingClientRect(), y = r.top + r.height / 2;
-      menu.classList.toggle('light', light.some(function(s){ var q = s.getBoundingClientRect(); return q.top <= y && q.bottom >= y; }));
-      var mid = window.innerHeight * .4, found = null;
-      sections.forEach(function(s, i){ if (s){ var q = s.getBoundingClientRect(); if (q.top <= mid && q.bottom > mid) found = links[i]; } });
-      if (found !== current){ current = found; if (!hovered) place(current); }
+      var y = window.scrollY, dy = y - lastY;
+      // se cache quand on descend, revient dès qu'on remonte
+      if (Math.abs(dy) > 6){ menu.classList.toggle('hide', dy > 0 && y > 160 && !menu.matches(':hover')); lastY = y; }
+      if (y < 160) menu.classList.remove('hide');
+      var r = menu.getBoundingClientRect(), my = 18 + r.height / 2;
+      menu.classList.toggle('light', light.some(function(s){ var q = s.getBoundingClientRect(); return q.top <= my && q.bottom >= my; }));
+      var mid = window.innerHeight * .4;
+      links.forEach(function(a, i){ var s = sections[i], q = s && s.getBoundingClientRect(); a.classList.toggle('is-current', !!q && q.top <= mid && q.bottom > mid); });
     }
     function req(){ if (!ticking){ ticking = true; requestAnimationFrame(update); } }
     window.addEventListener('scroll', req, { passive: true });
-    window.addEventListener('resize', function(){ req(); place(hovered || current); });
-    document.fonts && document.fonts.ready.then(function(){ place(hovered || current); });
+    window.addEventListener('resize', function(){ buildMap(); req(); });
+    if (document.fonts) document.fonts.ready.then(buildMap); else buildMap();
     update();
   })();
 
